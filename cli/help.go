@@ -34,10 +34,13 @@ Examples:
 {{.Example}}{{end}}{{if .HasSubCommands}}
 
 Available Commands:{{range .Commands}}{{if (or .Available (eq .Name "help"))}}
-{{padRight .Name .NamePadding }} {{.Short}}{{end}}{{end}}{{end}}{{if .HasFlags}}
+{{padRight .Name .NamePadding }} {{.Short}}{{end}}{{end}}{{end}}{{if .HasLocalFlags}}
 
 Flags:
-{{.FlagUsages | trimRight }}{{end}}{{if .HasSubCommands}}
+{{.LocalFlagUsages | trimRight }}{{end}}{{if .HasInheritedFlags}}
+
+Global Flags:
+{{.InheritedFlagUsages | trimRight }}{{end}}{{if .HasSubCommands}}
 
 Use "{{.CommandPath}} [command] -help" for more information about a command.{{end}}
 `
@@ -55,7 +58,7 @@ func (c *CommandHelp) WriteHelp(w io.Writer) error {
 
 // Runnable determines if the command is itself runnable.
 func (c *CommandHelp) Runnable() bool {
-	return c.Run != nil
+	return c.Run != nil || c.RunE != nil
 }
 
 // Available determines if a command is available as a non-help command (this includes all non hidden commands).
@@ -104,20 +107,62 @@ func (c *CommandHelp) NamePadding() int {
 	return 16
 }
 
-// HasFlags checks if the command contains flags.
+// HasFlags checks if the command contains any flags (local or inherited).
 func (c *CommandHelp) HasFlags() bool {
+	return c.HasLocalFlags() || c.HasInheritedFlags()
+}
+
+// HasLocalFlags checks if the command has flags declared directly on it.
+func (c *CommandHelp) HasLocalFlags() bool {
 	n := 0
-	c.Flags().VisitAll(func(f *flag.Flag) {
+	if c.flags != nil {
+		c.flags.VisitAll(func(f *flag.Flag) {
+			n++
+		})
+	}
+	return n > 0
+}
+
+// HasInheritedFlags checks if the command has persistent flags inherited from
+// ancestors.
+func (c *CommandHelp) HasInheritedFlags() bool {
+	n := 0
+	c.InheritedFlags().VisitAll(func(f *flag.Flag) {
 		n++
 	})
 	return n > 0
 }
 
+// LocalFlagUsages creates a string for local flag usage help.
+func (c *CommandHelp) LocalFlagUsages() string {
+	if c.flags == nil {
+		return ""
+	}
+	return flagUsagesFromSet(c.flags)
+}
+
+// InheritedFlagUsages creates a string for inherited (persistent) flag usage
+// help.
+func (c *CommandHelp) InheritedFlagUsages() string {
+	return flagUsagesFromSet(c.InheritedFlags())
+}
+
 // FlagUsages creates a string for flag usage help.
+// Deprecated: use LocalFlagUsages and InheritedFlagUsages instead.
 func (c *CommandHelp) FlagUsages() string {
-	var sb strings.Builder
-	c.Flags().VisitAll(func(f *flag.Flag) {
-		fmt.Fprintf(&sb, "  -%s", f.Name) // Two spaces before -; see next two comments.
+	return flagUsagesFromSet(c.Flags())
+}
+
+// usageIndent is the column at which flag usage text starts.
+const usageIndent = "        "
+
+// flagUsagesFromSet renders the usage strings for every flag in the given set.
+func flagUsagesFromSet(fs *FlagSet) string {
+	var out strings.Builder
+	fs.VisitAll(func(f *flag.Flag) {
+		// Built per flag so the short-flag check below measures this flag only.
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "  -%s", f.Name) // Two spaces before -; see next comment.
 		name, usage := flag.UnquoteUsage(f)
 		if len(name) > 0 {
 			sb.WriteString(" ")
@@ -126,17 +171,13 @@ func (c *CommandHelp) FlagUsages() string {
 		// Boolean flags of one ASCII letter are so common we
 		// treat them specially, putting their usage on the same line.
 		if sb.Len() <= 4 { // space, space, '-', 'x'.
-			sb.WriteString("\t")
+			sb.WriteString(usageIndent[sb.Len():])
 		} else {
-			// Four spaces before the tab triggers good alignment
-			// for both 4- and 8-space tab stops.
-			sb.WriteString("\n    \t")
+			sb.WriteString("\n" + usageIndent)
 		}
-		sb.WriteString(strings.ReplaceAll(usage, "\n", "\n    \t"))
-		f.Usage = ""
+		sb.WriteString(strings.ReplaceAll(usage, "\n", "\n"+usageIndent))
 		if !isZeroValue(f, f.DefValue) {
-			typ, _ := flag.UnquoteUsage(f)
-			if typ == "string" {
+			if name == "string" {
 				// put quotes on the value
 				fmt.Fprintf(&sb, " (default %q)", f.DefValue)
 			} else {
@@ -144,8 +185,9 @@ func (c *CommandHelp) FlagUsages() string {
 			}
 		}
 		sb.WriteString("\n")
+		out.WriteString(sb.String())
 	})
-	return sb.String()
+	return out.String()
 }
 
 // isZeroValue determines whether the string represents the zero

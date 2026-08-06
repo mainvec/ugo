@@ -48,12 +48,18 @@ type Command struct {
 	// Expected arguments
 	Args PositionalArgs
 
-	// Run is the function that performs the command
+	// Run is the function that performs the command.
+	// Deprecated: use RunE instead.
 	Run func(ctx *Context, args []string)
 
-	commands []*Command
-	parent   *Command
-	flags    *FlagSet
+	// RunE is the function that performs the command and may return an error.
+	// If both RunE and Run are set, RunE takes precedence.
+	RunE func(ctx *Context, args []string) error
+
+	commands        []*Command
+	parent          *Command
+	flags           *FlagSet
+	persistentFlags *FlagSet
 }
 
 // Flags returns the complete FlagSet that applies to this command.
@@ -65,6 +71,42 @@ func (c *Command) Flags() *FlagSet {
 		c.flags.SetOutput(&null)
 	}
 	return c.flags
+}
+
+// PersistentFlags returns the FlagSet that this command declares and that is
+// inherited by every subcommand. Flags declared here can be passed before or
+// after any descendant subcommand name. A child that declares a flag with the
+// same name shadows the inherited one.
+func (c *Command) PersistentFlags() *FlagSet {
+	if c.persistentFlags == nil {
+		f := flag.NewFlagSet(c.Name(), flag.ContinueOnError)
+		c.persistentFlags = &FlagSet{*f}
+		var null bytes.Buffer
+		c.persistentFlags.SetOutput(&null)
+	}
+	return c.persistentFlags
+}
+
+// InheritedFlags returns the FlagSet containing this command's persistent
+// flags plus those of every ancestor, merged into a single set so they can be
+// parsed and visited as one. Flags declared closer to the command override
+// same-named inherited ones. The returned set is fresh on every call.
+func (c *Command) InheritedFlags() *FlagSet {
+	merged := flag.NewFlagSet(c.Name(), flag.ContinueOnError)
+	if c.parent != nil {
+		parentSet := c.parent.InheritedFlags()
+		parentSet.VisitAll(func(f *flag.Flag) {
+			merged.Var(f.Value, f.Name, f.Usage)
+		})
+	}
+	if c.persistentFlags != nil {
+		c.persistentFlags.VisitAll(func(f *flag.Flag) {
+			if merged.Lookup(f.Name) == nil {
+				merged.Var(f.Value, f.Name, f.Usage)
+			}
+		})
+	}
+	return &FlagSet{*merged}
 }
 
 // AddCommand adds one or more commands to this parent command.
@@ -106,6 +148,10 @@ func (c *Command) Name() string {
 // Find the target command given the args and command tree.
 // Meant to be run on the highest node. Only searches down.
 // Also returns the arguments consumed to reach the command.
+//
+// Deprecated: Execute now uses findCommand internally, which handles flags
+// interspersed with subcommand names. This method is retained for external
+// callers that need simple name-only traversal.
 func (c *Command) Find(args []string) (cmd *Command, n int) {
 	cmd = c
 	if len(args) == 0 {

@@ -69,6 +69,6 @@ required checks. Please report security issues according to
 
 ## License
 
-This project is available under the [MIT License](./LICENSE). The `cli` package
+This project is available under the [Apache License 2.0](./LICENSE). The `cli` package
 contains code adapted from `tractordev/toolkit-go`; see
 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
